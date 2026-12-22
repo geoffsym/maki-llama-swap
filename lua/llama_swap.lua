@@ -22,8 +22,9 @@ local TOKEN_FIELD = "token"
 local BASE_URL_FIELD = "base_url"
 local ENV_VAR = "LLAMA_SWAP_BASE_URL"
 local NOT_AN_ADDRESS = " is not a server address"
-local NOT_LOCAL = [[Maki only lets a plugin send a key to its own address, so it cannot use %s.
-Set %s=%s in ~/.config/maki/.env or your shell instead; the key is saved for whichever server that names.]]
+local NOT_LOCAL = [[Remote addresses cannot be saved through /login because Maki restricts plugins to loopback hosts.
+Instead, set %s=%s in ~/.config/maki/.env (or your shell).
+Your API key will still be saved and sent to that server.]]
 local PROMPT_FAILED = "Could not read the answer, nothing was stored."
 local ADDRESS_PROMPT = "llama-swap server address"
 local KEEP_SAVED_KEY_PROMPT = "API key (Enter keeps the saved key): "
@@ -69,7 +70,7 @@ function M.login_base_url(address)
     return nil, err
   end
   if not is_loopback(host_of(base_url)) then
-    return nil, string.format(NOT_LOCAL, base_url, ENV_VAR, base_url)
+    return nil, string.format(NOT_LOCAL, ENV_VAR, base_url)
   end
   return base_url
 end

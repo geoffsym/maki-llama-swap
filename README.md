@@ -2,115 +2,108 @@
 
 A [Maki](https://maki.sh) provider plugin for [llama-swap](https://github.com/mostlygeek/llama-swap).
 
-Maki lists the models your llama-swap serves, with what each one can do: its
-context window, whether it takes images, and which reasoning efforts it
-accepts. `/thinking` then offers the levels the selected model supports.
+It queries llama-swap's `/v1/models` endpoint automatically so Maki picks up each model's context window, vision support, and supported reasoning effort levels. `/thinking` works out of the box without maintaining per-model `providers.toml` entries.
 
-## Install
+## Installation
 
-Add the package to `~/.config/maki/init.lua`:
+Add the plugin to `~/.config/maki/init.lua`:
 
 ```lua
 maki.pack.add({ "https://github.com/geoffsym/maki-llama-swap" })
 ```
 
-Maki asks you to approve the install and the package's permissions the next
-time it starts.
+Maki will prompt you to approve the install and permissions on next startup.
 
-To install by hand, clone the repository into
-`~/.local/share/maki/site/pack/<group>/start/maki-llama-swap/`, with any group
-name except `core`.
+For manual installation, clone this repository into `~/.local/share/maki/site/pack/<group>/start/maki-llama-swap/` (use any group name except `core`).
 
-## Log in
+## Setup
 
-A llama-swap on `http://127.0.0.1:8080` that needs no API key works with no
-further setup, and its models appear as `llama-swap/<model id>`.
+Models appear in Maki as `llama-swap/<model-id>`. How you configure the plugin depends on where llama-swap runs.
 
-For any other server or for a key, log in the way you would for any provider:
+### Local server (same machine)
 
-- In Maki, run `/login` and choose llama-swap.
-- In a terminal, run `maki auth login llama-swap`.
+By default, the plugin connects to `http://127.0.0.1:8080/v1` with no API key.
 
-The prompt asks for two things:
+Because Maki blocks third-party plugins from reaching loopback and private IPs by default, allow `127.0.0.1` in `~/.config/maki/init.lua`:
+
+```lua
+maki.setup({
+  net = {
+    allowed_private_hosts = { "127.0.0.1" },
+  },
+})
+```
+
+If llama-swap runs on a different local port or requires an API key, run `/login` inside Maki (or `maki auth login llama-swap` from your terminal) to save your local address and key:
 
 ```text
-llama-swap server address [http://127.0.0.1:8080/v1]:
+llama-swap server address [http://127.0.0.1:8080/v1]: http://127.0.0.1:9000
 API key (Enter for none):
 ```
 
-- **Server address:** press Enter to keep the address shown in brackets. A new
-  address may only be loopback, such as `127.0.0.1:9000` or `localhost:8080`.
-- **API key:** press Enter when your llama-swap needs none, or to keep a key you
-  saved before.
+### Remote or LAN server (another machine)
 
-Maki saves both where it keeps every provider's credentials. `maki auth logout
-llama-swap` removes them.
-
-### A server on another machine
-
-Maki only lets a plugin send a key to an address the package itself names, so
-an address on your network cannot be entered at the prompt. State it yourself
-instead, in `~/.config/maki/.env` or your shell, with the `/v1`:
+Set `LLAMA_SWAP_BASE_URL` in `~/.config/maki/.env` or your shell environment (include `/v1`):
 
 ```sh
 LLAMA_SWAP_BASE_URL=http://192.168.1.20:8080/v1
 ```
 
-Then run `/login` once more if that server needs a key, and press Enter at the
-address prompt. A private or LAN address also has to be allowed in
-`~/.config/maki/init.lua`:
+You can also set `base_url` under `[llama-swap]` in `~/.config/maki/providers.toml`.
 
-```lua
-maki.setup({
-  net = { allowed_private_hosts = { "192.168.1.20" } },
-})
-```
+If that server requires an API key, run `/login` (or `maki auth login llama-swap`), press **Enter** at the address prompt to keep your configured URL, and enter your key.
 
-### No models listed
+> **Why can't I type a remote URL into `/login`?**
+> For security, Maki prevents third-party plugins from redirecting API keys to arbitrary hosts outside their `plugin.toml` allowlist (`127.0.0.1` and `localhost`). Setting `LLAMA_SWAP_BASE_URL` or `providers.toml` tells Maki that you chose the server yourself, so Maki connects to it directly (including LAN and private hosts) without requiring `allowed_private_hosts`.
 
-If llama-swap listens on `127.0.0.1` or another private address and Maki shows
-no models for it, Maki prints a warning that names the address to allow. Add it
-to `net.allowed_private_hosts` as above and reload.
+### Managing saved credentials
 
-## Options for `setup`
+Credentials saved through `/login` are stored in Maki's standard auth directory (`~/.local/state/maki/auth/plugins/llama-swap.json`). Run `maki auth logout llama-swap` to clear them.
 
-The entry file calls `setup()` with no options. To change them, load the
-package with your own entry point:
+## Customizing `setup()`
+
+The plugin calls `setup()` automatically with defaults. To customize the display name or default local URL, pass a custom loader in `init.lua`:
 
 ```lua
 maki.pack.add({
-  { src = "https://github.com/geoffsym/maki-llama-swap", data = { module = "llama_swap" } },
+  {
+    src = "https://github.com/geoffsym/maki-llama-swap",
+    data = { module = "llama_swap" },
+  },
 }, {
   load = function(package)
-    require(package.spec.data.module).setup({ display_name = "Lab" })
+    require(package.spec.data.module).setup({
+      display_name = "Local Models",
+      base_url = "http://127.0.0.1:9000",
+    })
   end,
 })
 ```
 
 | Option | Default | Notes |
-|--------|---------|-------|
-| `display_name` | `llama-swap` | Shown in the model picker. |
-| `base_url` | `http://127.0.0.1:8080` | `/v1` is added when missing. Loopback only, see above. |
+| --- | --- | --- |
+| `display_name` | `"llama-swap"` | Label shown in Maki's model picker. |
+| `base_url` | `"http://127.0.0.1:8080"` | `/v1` is appended automatically. Loopback only; use `LLAMA_SWAP_BASE_URL` for remote hosts. |
 
-## How it works
+## How model discovery works
 
-The plugin registers an OpenAI-compatible provider whose model list comes from
-llama-swap's `/v1/models`:
+The plugin registers an OpenAI-compatible provider and maps each entry from `/v1/models` to Maki's model schema:
 
-| llama-swap field | Maki model field |
-|------------------|------------------|
+| llama-swap `/v1/models` field | Maki model field |
+| --- | --- |
 | `id` | `id` |
 | `context_length` | `context_window` |
-| `architecture.input_modalities` includes `image` | `supports_vision` |
-| `reasoning` is an object | `supports_thinking` |
+| `architecture.input_modalities` contains `"image"` | `supports_vision = true` |
+| `reasoning` is an object | `supports_thinking = true` |
 | `reasoning.supported_efforts` | `effort.supported` |
 
-A model whose `reasoning` object lists no efforts is asked for `high`. A
-reasoning model gets `send_off`, so `/thinking off` sends `none` to it.
+- Reasoning models without a `supported_efforts` list default to `{ "high" }`.
+- All reasoning models set `send_off = true`, so `/thinking off` explicitly sends `reasoning_effort = "none"`.
+- Non-reasoning models do not receive thinking parameters.
 
 ## Tests
 
-The spec needs a Lua interpreter and nothing else:
+Run the test suite with any Lua interpreter:
 
 ```sh
 lua -e 'package.path = "lua/?.lua;" .. package.path' tests/spec.lua
