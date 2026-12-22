@@ -1,60 +1,64 @@
--- llama-swap provider plugin for Maki.
+-- llama-swap, as a declaration plus the catalogue the openai codec cannot read.
 --
--- Registers an OpenAI-compatible provider that discovers model capabilities
--- from llama-swap's /v1/models endpoint: context_length, vision modalities,
--- and per-model reasoning.supported_efforts. Thinking levels pass through
--- cleanly without per-model providers.toml entries.
---
--- Install via maki.pack.add or call setup() manually for custom options.
+-- `/v1/models` carries each model's context length, input modalities and the
+-- reasoning efforts it accepts, so `list_models` only reads fields across. A
+-- model that reasons gets its own `effort`, which replaces the dialect's levels
+-- for that model.
 
 local M = {}
 
+local SLUG = "llama-swap"
 local DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 local DEFAULT_DISPLAY_NAME = "llama-swap"
-local DEFAULT_CONTEXT_WINDOW = 128000
-local DEFAULT_MAX_OUTPUT = 16384
+local API_VERSION = "/v1"
+local MODELS_PATH = "/models"
+local VISION_MODALITY = "image"
+-- A model that reasons without listing the efforts it takes is asked for high.
+local BINARY_REASONING_EFFORT = { "high" }
 
--- Ensures the base_url ends with /v1, appending it if missing.
-local function normalize_base_url(url)
+-- The API lives under /v1, which a host-only base_url leaves off.
+function M.normalize_base_url(url)
   if type(url) ~= "string" or url == "" then
-    return DEFAULT_BASE_URL .. "/v1"
+    return DEFAULT_BASE_URL .. API_VERSION
   end
-  if url:sub(-3) == "/v1" then
-    return url
+  local trimmed = (url:gsub("/+$", ""))
+  if trimmed:sub(-#API_VERSION) == API_VERSION then
+    return trimmed
   end
-  return (url:gsub("/+$", "")) .. "/v1"
+  return trimmed .. API_VERSION
 end
 
 local function has_modality(list, target)
   if type(list) ~= "table" then
     return false
   end
-  for _, v in ipairs(list) do
-    if v == target then
+  for _, modality in ipairs(list) do
+    if modality == target then
       return true
     end
   end
   return false
 end
 
--- Parses a single /v1/models entry into a Maki model row.
--- Exported for testing.
-local function parse_model_row(m)
-  local supports_thinking = type(m.reasoning) == "table"
-  local effort = nil
+-- One entry of `/v1/models`.
+function M.parse_model_row(entry)
+  local reasoning = entry.reasoning
+  local supports_thinking = type(reasoning) == "table"
+  local effort
   if supports_thinking then
-    local supported = m.reasoning.supported_efforts
+    local supported = reasoning.supported_efforts
     if type(supported) == "table" and #supported > 0 then
       effort = { supported = supported, send_off = true }
     else
-      effort = { supported = { "high" }, send_off = true }
+      effort = { supported = BINARY_REASONING_EFFORT, send_off = true }
     end
   end
-  local input_mods = type(m.architecture) == "table" and m.architecture.input_modalities or nil
+  local architecture = entry.architecture
+  local input_modalities = type(architecture) == "table" and architecture.input_modalities or nil
   return {
-    id = m.id,
-    context_window = m.context_length,
-    supports_vision = has_modality(input_mods, "image"),
+    id = entry.id,
+    context_window = entry.context_length,
+    supports_vision = has_modality(input_modalities, VISION_MODALITY),
     supports_thinking = supports_thinking,
     effort = effort,
   }
@@ -64,29 +68,22 @@ function M.setup(opts)
   opts = opts or {}
 
   local spec = {
-    slug = "llama-swap",
+    slug = SLUG,
     display_name = opts.display_name or DEFAULT_DISPLAY_NAME,
     codec = "openai",
-    base_url = normalize_base_url(opts.base_url),
+    base_url = M.normalize_base_url(opts.base_url),
     family = "generic",
     accepts_arbitrary_models = true,
-    fallback_context_window = DEFAULT_CONTEXT_WINDOW,
-    fallback_max_output = DEFAULT_MAX_OUTPUT,
-    openai = {
-      thinking = {
-        dialect = "prefer-high",
-        requires_support = true,
-      },
-    },
+    openai = { thinking = { dialect = "prefer-high", requires_support = true } },
 
     list_models = function(ctx)
-      local body, err = ctx.get_json("/models")
+      local body, err = ctx.get_json(MODELS_PATH)
       if err then
         return nil, err
       end
       local models = {}
-      for _, m in ipairs(body.data or {}) do
-        table.insert(models, parse_model_row(m))
+      for _, entry in ipairs(body.data or {}) do
+        table.insert(models, M.parse_model_row(entry))
       end
       return models
     end,
@@ -98,12 +95,5 @@ function M.setup(opts)
 
   maki.provider.register(spec)
 end
-
--- Exported for testing only.
-M._test = {
-  normalize_base_url = normalize_base_url,
-  parse_model_row = parse_model_row,
-  has_modality = has_modality,
-}
 
 return M
