@@ -82,31 +82,37 @@ case("base_url falls back to the local default", function()
   eq(normalize_base_url(""), "http://127.0.0.1:8080/v1")
 end)
 
-case("a plain model carries only its id and context length", function()
+case("a plain model without architecture leaves vision unset and disables thinking", function()
   eq(parse_model_row({ id = "qwen", context_length = 32768 }), {
     id = "qwen",
     context_window = 32768,
-    supports_vision = false,
     supports_thinking = false,
   })
 end)
 
-case("a model is vision only when its inputs list image", function()
-  local base = { context_length = 8192 }
+case("a model reports vision from input_modalities or capabilities, and leaves it unset otherwise", function()
+  local base = { id = "bare", context_length = 8192 }
   eq(parse_model_row({ id = "vision", context_length = 8192, architecture = { input_modalities = { "text", "image" } } }).supports_vision, true)
   eq(parse_model_row({ id = "text", context_length = 8192, architecture = { input_modalities = { "text" } } }).supports_vision, false)
-  eq(parse_model_row({ id = "none", architecture = "not a table" }).supports_vision, false)
-  eq(parse_model_row(base).supports_vision, false)
+  eq(parse_model_row({ id = "cap-vis", capabilities = { vision = true } }).supports_vision, true)
+  eq(parse_model_row({ id = "none", architecture = "not a table" }).supports_vision, nil)
+  eq(parse_model_row(base).supports_vision, nil)
 end)
 
-case("a reasoning model sends the efforts it lists, and an explicit off", function()
-  local row = parse_model_row({ id = "reasoner", reasoning = { mandatory = false, supported_efforts = { "low", "medium", "high" } } })
+case("a reasoning model sends known efforts and omits send_off when mandatory", function()
+  local row = parse_model_row({ id = "reasoner", reasoning = { mandatory = false, supported_efforts = { "low", "medium", "high", "none" } } })
   eq(row.supports_thinking, true)
   eq(row.effort, { supported = { "low", "medium", "high" }, send_off = true })
+
+  local mandatory = parse_model_row({ id = "r1", reasoning = { mandatory = true, supported_efforts = { "low", "high" } } })
+  eq(mandatory.effort, { supported = { "low", "high" }, send_off = false })
 end)
 
-case("a binary reasoner is asked for high", function()
-  for _, reasoning in ipairs({ { mandatory = true }, { supported_efforts = {} } }) do
+case("a binary reasoner is asked for high, respecting mandatory", function()
+  local mandatory = parse_model_row({ id = "binary-on", reasoning = { mandatory = true } })
+  eq(mandatory.effort, { supported = { "high" }, send_off = false })
+
+  for _, reasoning in ipairs({ { mandatory = false }, { supported_efforts = {} }, { supported_efforts = { "none" } } }) do
     local row = parse_model_row({ id = "binary", reasoning = reasoning })
     eq(row.effort, { supported = { "high" }, send_off = true })
   end
@@ -174,6 +180,8 @@ local DECLARATION = {
   base_url = "http://127.0.0.1:8080/v1",
   family = "generic",
   accepts_arbitrary_models = true,
+  max_output_tokens = false,
+  aperture = { path_prefix = "/v1" },
   openai = { thinking = { dialect = "prefer-high", requires_support = true } },
 }
 
@@ -189,7 +197,7 @@ case("the default declaration names only fields register accepts", function()
   for _ in pairs(spec) do
     count = count + 1
   end
-  eq(count, 10)
+  eq(count, 12)
 end)
 
 case("options override the name and origin but never the slug", function()
@@ -199,11 +207,12 @@ case("options override the name and origin but never the slug", function()
   eq(spec.slug, "llama-swap")
 end)
 
-case("list_models maps the catalogue and passes a fetch error through", function()
+case("list_models maps, filters, and sorts the catalogue and passes a fetch error through", function()
   local spec = fake_maki({})
   local catalogue = {
     { id = "b", context_length = 4096, reasoning = { supported_efforts = { "low", "high" } } },
-    { id = "a", context_length = 8192, architecture = { input_modalities = { "image" } } },
+    { id = "a", context_length = 8192, architecture = { input_modalities = { "text", "image" }, output_modalities = { "text" } } },
+    { id = "embed", capabilities = { embeddings = true } },
     { id = "c" },
   }
   local ctx = { get_json = function(path)
@@ -212,15 +221,15 @@ case("list_models maps the catalogue and passes a fetch error through", function
   end }
   local rows = spec.list_models(ctx)
   eq(#rows, 3)
-  eq(rows[1], {
+  eq(rows[1].id, "a")
+  eq(rows[1].supports_vision, true)
+  eq(rows[2], {
     id = "b",
     context_window = 4096,
-    supports_vision = false,
     supports_thinking = true,
     effort = { supported = { "low", "high" }, send_off = true },
   })
-  eq(rows[2].supports_vision, true)
-  eq(rows[3], { id = "c", supports_vision = false, supports_thinking = false })
+  eq(rows[3], { id = "c", supports_thinking = false })
 
   local FETCH_ERROR = "connection refused"
   local _, err = spec.list_models({ get_json = function()

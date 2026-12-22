@@ -6,6 +6,34 @@
 -- model that reasons gets its own `effort`, which replaces the dialect's levels
 -- for that model.
 
+local has_parse, provider_parse = pcall(require, "maki.provider_parse")
+if not has_parse then
+  local U32_MAX = 4294967295
+  provider_parse = {
+    as_u32 = function(value)
+      if type(value) ~= "number" or value ~= math.floor(value) or value < 0 or value > U32_MAX then
+        return nil
+      end
+      return value
+    end,
+    models = function(body, parse_row)
+      local rows, seen = {}, {}
+      local data = type(body) == "table" and body.data
+      for _, raw in ipairs(type(data) == "table" and data or {}) do
+        local row = parse_row(raw)
+        if row and not seen[row.id] then
+          seen[row.id] = true
+          table.insert(rows, row)
+        end
+      end
+      table.sort(rows, function(a, b)
+        return a.id < b.id
+      end)
+      return rows
+    end,
+  }
+end
+
 local M = {}
 
 local SLUG = "llama-swap"
@@ -13,9 +41,18 @@ local DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 local DEFAULT_DISPLAY_NAME = "llama-swap"
 local API_VERSION = "/v1"
 local MODELS_PATH = "/models"
--- A model that reasons without listing the efforts it takes is asked for high.
+-- A model that reasons without listing recognized efforts is asked for high.
 local BINARY_REASONING_EFFORT = { "high" }
+local TEXT_MODALITY = "text"
 local VISION_MODALITY = "image"
+local KNOWN_EFFORTS = {
+  minimal = true,
+  low = true,
+  medium = true,
+  high = true,
+  xhigh = true,
+  max = true,
+}
 local REFRESH = "refresh"
 local REJECTED = { status = 401, body = "llama-swap rejected the saved API key" }
 local TOKEN_FIELD = "token"
@@ -75,11 +112,12 @@ function M.login_base_url(address)
   return base_url
 end
 
+-- Lists are read with `pairs` so a JSON null hole does not stop iteration early.
 local function has_modality(list, target)
   if type(list) ~= "table" then
     return false
   end
-  for _, modality in ipairs(list) do
+  for _, modality in pairs(list) do
     if modality == target then
       return true
     end
@@ -87,25 +125,84 @@ local function has_modality(list, target)
   return false
 end
 
--- One entry of `/v1/models`.
-function M.parse_model_row(entry)
-  local reasoning = entry.reasoning
-  local supports_thinking = type(reasoning) == "table"
-  local effort
-  if supports_thinking then
-    local supported = reasoning.supported_efforts
-    if type(supported) == "table" and #supported > 0 then
-      effort = { supported = supported, send_off = true }
-    else
-      effort = { supported = BINARY_REASONING_EFFORT, send_off = true }
+local function positive_u32(raw)
+  local value = provider_parse.as_u32(raw)
+  if value and value > 0 then
+    return value
+  end
+  return nil
+end
+
+local function is_virtual_entry(entry)
+  local meta = type(entry.meta) == "table" and entry.meta or nil
+  local ls = meta and type(meta.llamaswap) == "table" and meta.llamaswap or nil
+  local kind = ls and ls.type
+  return kind == "selector" or kind == "profile"
+end
+
+local function parse_effort(reasoning)
+  local supported = {}
+  local listed = reasoning.supported_efforts
+  if type(listed) == "table" then
+    for _, name in pairs(listed) do
+      if type(name) == "string" and KNOWN_EFFORTS[name] then
+        table.insert(supported, name)
+      end
     end
   end
-  local architecture = entry.architecture
-  local input_modalities = type(architecture) == "table" and architecture.input_modalities or nil
+  if #supported == 0 then
+    supported = BINARY_REASONING_EFFORT
+  end
+  return {
+    supported = supported,
+    send_off = reasoning.mandatory ~= true,
+  }
+end
+
+-- One entry of `/v1/models`. Returns nil for non-chat models (embeddings,
+-- rerankers, audio, image generation) or malformed records.
+function M.parse_model_row(entry)
+  if type(entry) ~= "table" or type(entry.id) ~= "string" or entry.id == "" then
+    return nil
+  end
+
+  local capabilities = type(entry.capabilities) == "table" and entry.capabilities or nil
+  if capabilities and (capabilities.embeddings == true or capabilities.reranker == true) then
+    return nil
+  end
+
+  local architecture = type(entry.architecture) == "table" and entry.architecture or nil
+  local input_modalities = architecture and type(architecture.input_modalities) == "table" and architecture.input_modalities or nil
+  local output_modalities = architecture and type(architecture.output_modalities) == "table" and architecture.output_modalities or nil
+
+  if input_modalities and not has_modality(input_modalities, TEXT_MODALITY) then
+    return nil
+  end
+  if output_modalities and not has_modality(output_modalities, TEXT_MODALITY) then
+    return nil
+  end
+
+  local supports_vision
+  if input_modalities then
+    supports_vision = has_modality(input_modalities, VISION_MODALITY)
+  elseif capabilities and type(capabilities.vision) == "boolean" then
+    supports_vision = capabilities.vision
+  end
+
+  local reasoning = entry.reasoning
+  local supports_thinking
+  local effort
+  if type(reasoning) == "table" then
+    supports_thinking = true
+    effort = parse_effort(reasoning)
+  elseif not is_virtual_entry(entry) then
+    supports_thinking = false
+  end
+
   return {
     id = entry.id,
-    context_window = entry.context_length,
-    supports_vision = has_modality(input_modalities, VISION_MODALITY),
+    context_window = positive_u32(entry.context_length) or positive_u32(entry.context_window),
+    supports_vision = supports_vision,
     supports_thinking = supports_thinking,
     effort = effort,
   }
@@ -202,6 +299,8 @@ function M.setup(opts)
     base_url = M.normalize_base_url(opts.base_url),
     family = "generic",
     accepts_arbitrary_models = true,
+    max_output_tokens = false,
+    aperture = { path_prefix = API_VERSION },
     openai = { thinking = { dialect = "prefer-high", requires_support = true } },
 
     list_models = function(ctx)
@@ -209,11 +308,7 @@ function M.setup(opts)
       if err then
         return nil, err
       end
-      local models = {}
-      for _, entry in ipairs(body.data or {}) do
-        table.insert(models, M.parse_model_row(entry))
-      end
-      return models
+      return provider_parse.models(body, M.parse_model_row)
     end,
     auth = M.auth,
     login = M.login,
