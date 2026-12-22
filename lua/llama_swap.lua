@@ -22,7 +22,7 @@ local TOKEN_FIELD = "token"
 local BASE_URL_FIELD = "base_url"
 local ENV_VAR = "LLAMA_SWAP_BASE_URL"
 local NOT_AN_ADDRESS = " is not a server address"
-local NOT_LOCAL = [[Remote addresses cannot be saved through /login because Maki restricts plugins to loopback hosts.
+local NOT_LOCAL = [[Remote addresses cannot be saved through `maki auth login` because Maki restricts plugins to loopback hosts.
 Instead, set %s=%s in ~/.config/maki/.env (or your shell).
 Your API key will still be saved and sent to that server.]]
 local PROMPT_FAILED = "Could not read the answer, nothing was stored."

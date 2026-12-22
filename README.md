@@ -34,7 +34,7 @@ maki.setup({
 })
 ```
 
-If llama-swap runs on a different local port or requires an API key, run `/login` inside Maki (or `maki auth login llama-swap` from your terminal) to save your local address and key:
+If llama-swap runs on a different local port or requires an API key, run `maki auth login llama-swap` (or select `llama-swap` from `maki auth login`) in your terminal to save your local address and key:
 
 ```text
 llama-swap server address [http://127.0.0.1:8080/v1]: http://127.0.0.1:9000
@@ -51,14 +51,14 @@ LLAMA_SWAP_BASE_URL=http://192.168.1.20:8080/v1
 
 You can also set `base_url` under `[llama-swap]` in `~/.config/maki/providers.toml`.
 
-If that server requires an API key, run `/login` (or `maki auth login llama-swap`), press **Enter** at the address prompt to keep your configured URL, and enter your key.
+If that server requires an API key, run `maki auth login llama-swap` in your terminal, press **Enter** at the address prompt to keep your configured URL, and enter your key.
 
-> **Why can't I type a remote URL into `/login`?**
+> **Why can't I type a remote URL into `maki auth login`?**
 > For security, Maki prevents third-party plugins from redirecting API keys to arbitrary hosts outside their `plugin.toml` allowlist (`127.0.0.1` and `localhost`). Setting `LLAMA_SWAP_BASE_URL` or `providers.toml` tells Maki that you chose the server yourself, so Maki connects to it directly (including LAN and private hosts) without requiring `allowed_private_hosts`.
 
 ### Managing saved credentials
 
-Credentials saved through `/login` are stored in Maki's standard auth directory (`~/.local/state/maki/auth/plugins/llama-swap.json`). Run `maki auth logout llama-swap` to clear them.
+Credentials saved through `maki auth login llama-swap` are stored in Maki's standard auth directory (`~/.local/state/maki/auth/plugins/llama-swap.json`). Run `maki auth logout llama-swap` to clear them. *(Note: plugin login hooks run via the CLI `maki auth login` command rather than the in-TUI `/login` picker.)*
 
 ## Customizing `setup()`
 
