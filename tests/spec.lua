@@ -117,18 +117,57 @@ case("a model without a reasoning block is not a thinker", function()
   eq(parse_model_row({ id = "plain", reasoning = true }).effort, nil)
 end)
 
--- The rest register against a stand-in that hands the spec back, since a
--- declaration with an unknown key fails registration in Maki.
-local function register(opts)
-  local captured
-  maki = { provider = { register = function(spec)
-    captured = spec
-  end } }
+
+-- The rest run against stand-ins for the parts of Maki the hooks call, since
+-- registration and the credential store only exist inside a running Maki.
+local function fake_maki(store, opts)
+  local fake = { store = store }
+  maki = {
+    provider = {
+      register = function(spec)
+        fake.registered = spec
+      end,
+      http_error = function(res)
+        return "http " .. res.status .. ": " .. res.body
+      end,
+      auth = {
+        get = function(slug)
+          eq(slug, "llama-swap")
+          return store[slug]
+        end,
+        set = function(slug, record)
+          eq(slug, "llama-swap")
+          store[slug] = record
+          return true, nil
+        end,
+      },
+    },
+  }
   llama_swap.setup(opts)
-  return captured
+  return fake.registered
 end
 
-local DEFAULT_KEYS = {
+-- A login terminal with scripted answers, which records what it printed.
+local function terminal(answers, base_url)
+  local out = { prints = {}, asked = 0 }
+  out.ctx = {
+    base_url = base_url,
+    print = function(text)
+      table.insert(out.prints, text)
+    end,
+    prompt = function(opts)
+      out.asked = out.asked + 1
+      eq(opts.secret == true, out.asked == 2, "only the key is asked for secretly")
+      return answers[out.asked]
+    end,
+  }
+  return out
+end
+
+local TOKEN = "token"
+local BASE_URL = "base_url"
+
+local DECLARATION = {
   slug = "llama-swap",
   display_name = "llama-swap",
   codec = "openai",
@@ -139,29 +178,29 @@ local DEFAULT_KEYS = {
 }
 
 case("the default declaration names only fields register accepts", function()
-  local spec = register()
-  for key, value in pairs(DEFAULT_KEYS) do
+  local spec = fake_maki({})
+  for key, value in pairs(DECLARATION) do
     eq(spec[key], value, key)
   end
-  eq(spec.api_key_env, nil)
-  eq(type(spec.list_models), "function")
+  for _, hook in ipairs({ "list_models", "auth", "login" }) do
+    eq(type(spec[hook]), "function", hook)
+  end
   local count = 0
   for _ in pairs(spec) do
     count = count + 1
   end
-  eq(count, 8)
+  eq(count, 10)
 end)
 
-case("options override the name, origin and key", function()
-  local spec = register({ display_name = "Lab", base_url = "http://localhost:9000", api_key_env = "LAB_KEY" })
+case("options override the name and origin but never the slug", function()
+  local spec = fake_maki({}, { display_name = "Lab", base_url = "http://127.0.0.1:9000" })
   eq(spec.display_name, "Lab")
-  eq(spec.base_url, "http://localhost:9000/v1")
-  eq(spec.api_key_env, "LAB_KEY")
+  eq(spec.base_url, "http://127.0.0.1:9000/v1")
   eq(spec.slug, "llama-swap")
 end)
 
 case("list_models maps the catalogue and passes a fetch error through", function()
-  local spec = register()
+  local spec = fake_maki({})
   local catalogue = {
     { id = "b", context_length = 4096, reasoning = { supported_efforts = { "low", "high" } } },
     { id = "a", context_length = 8192, architecture = { input_modalities = { "image" } } },
@@ -188,6 +227,80 @@ case("list_models maps the catalogue and passes a fetch error through", function
     return nil, FETCH_ERROR
   end })
   eq(err, FETCH_ERROR)
+end)
+
+case("login saves a loopback address, with its version, and the key", function()
+  local store = {}
+  local spec = fake_maki(store)
+  local term = terminal({ "localhost:9000", "s3cret" }, DECLARATION.base_url)
+  spec.login(term.ctx)
+  eq(store["llama-swap"], { [BASE_URL] = "http://localhost:9000/v1", [TOKEN] = "s3cret" })
+  eq(#term.prints, 1)
+end)
+
+case("a blank address leaves the server in force alone", function()
+  local store = {}
+  local spec = fake_maki(store)
+  local remote = "http://192.168.1.5:8080/v1"
+  local term = terminal({ "", "k" }, remote)
+  spec.login(term.ctx)
+  eq(store["llama-swap"], { [TOKEN] = "k" })
+end)
+
+case("a blank key keeps the saved key, or saves none", function()
+  local saved = { ["llama-swap"] = { [TOKEN] = "old" } }
+  local term = terminal({ "", "" }, DECLARATION.base_url)
+  fake_maki(saved).login(term.ctx)
+  eq(saved["llama-swap"], { [TOKEN] = "old" })
+
+  local fresh = {}
+  term = terminal({ "", "" }, DECLARATION.base_url)
+  fake_maki(fresh).login(term.ctx)
+  eq(fresh["llama-swap"], {})
+end)
+
+case("an address off loopback is refused by name, and the key is still saved", function()
+  local store = {}
+  local spec = fake_maki(store)
+  local term = terminal({ "192.168.1.5:8080", "k" }, DECLARATION.base_url)
+  spec.login(term.ctx)
+  eq(store["llama-swap"], { [TOKEN] = "k" })
+  eq(#term.prints, 2)
+  eq(term.prints[1]:find("LLAMA_SWAP_BASE_URL=http://192.168.1.5:8080/v1", 1, true) ~= nil, true)
+end)
+
+case("an address that is no address is refused too", function()
+  local store = {}
+  local spec = fake_maki(store)
+  local term = terminal({ "http://", "k" }, DECLARATION.base_url)
+  spec.login(term.ctx)
+  eq(store["llama-swap"], { [TOKEN] = "k" })
+  eq(term.prints[1]:find("is not a server address", 1, true) ~= nil, true)
+end)
+
+case("an unreadable answer stores nothing", function()
+  local store = {}
+  local spec = fake_maki(store)
+  local term = terminal({ nil }, DECLARATION.base_url)
+  spec.login(term.ctx)
+  eq(store["llama-swap"], nil)
+  eq(#term.prints, 1)
+end)
+
+case("auth sends what was saved, and nothing when nothing was", function()
+  local spec = fake_maki({})
+  eq(spec.auth({}, "resolve"), { headers = {} })
+  eq(spec.auth({}, "reload"), { headers = {} })
+
+  local store = { ["llama-swap"] = { [BASE_URL] = "http://127.0.0.1:9000/v1", [TOKEN] = "k" } }
+  spec = fake_maki(store)
+  eq(spec.auth({}, "resolve"), { base_url = "http://127.0.0.1:9000/v1", headers = { authorization = "Bearer k" } })
+end)
+
+case("a refresh after a rejection fails as a 401, so Maki asks for a login", function()
+  local resolved, err = fake_maki({}).auth({}, "refresh")
+  eq(resolved, nil)
+  eq(err:find("401", 1, true) ~= nil, true)
 end)
 
 report()
