@@ -146,6 +146,11 @@ local function fake_maki(store, opts)
           store[slug] = record
           return true, nil
         end,
+        clear = function(slug)
+          eq(slug, "llama-swap")
+          store[slug] = nil
+          return true, nil
+        end,
       },
     },
   }
@@ -256,20 +261,20 @@ case("a blank address leaves the server in force alone", function()
   eq(store["llama-swap"], { [TOKEN] = "k" })
 end)
 
-case("a blank key keeps the saved key, or saves none", function()
-  local saved = { ["llama-swap"] = { [TOKEN] = "old" } }
+case("a blank key keeps the saved key, and completely blank input stores nothing", function()
+  local saved = { ["llama-swap"] = { [BASE_URL] = "http://127.0.0.1:9000/v1", [TOKEN] = "old" } }
   local term = terminal({ "", "" }, DECLARATION.base_url)
   fake_maki(saved).login(term.ctx)
-  eq(saved["llama-swap"], { [TOKEN] = "old" })
+  eq(saved["llama-swap"], { [BASE_URL] = "http://127.0.0.1:9000/v1", [TOKEN] = "old" })
 
   local fresh = {}
   term = terminal({ "", "" }, DECLARATION.base_url)
   fake_maki(fresh).login(term.ctx)
-  eq(fresh["llama-swap"], {})
+  eq(fresh["llama-swap"], nil)
 end)
 
 case("an address off loopback is refused by name, and the key is still saved", function()
-  local store = {}
+  local store = { ["llama-swap"] = { [BASE_URL] = "http://127.0.0.1:9000/v1" } }
   local spec = fake_maki(store)
   local term = terminal({ "192.168.1.5:8080", "k" }, DECLARATION.base_url)
   spec.login(term.ctx)
@@ -278,12 +283,13 @@ case("an address off loopback is refused by name, and the key is still saved", f
   eq(term.prints[1]:find("LLAMA_SWAP_BASE_URL=http://192.168.1.5:8080/v1", 1, true) ~= nil, true)
 end)
 
-case("an address that is no address is refused too", function()
-  local store = {}
+case("an address that is no address aborts without touching saved credentials", function()
+  local store = { ["llama-swap"] = { [BASE_URL] = "http://127.0.0.1:9000/v1", [TOKEN] = "old" } }
   local spec = fake_maki(store)
   local term = terminal({ "http://", "k" }, DECLARATION.base_url)
   spec.login(term.ctx)
-  eq(store["llama-swap"], { [TOKEN] = "k" })
+  eq(store["llama-swap"], { [BASE_URL] = "http://127.0.0.1:9000/v1", [TOKEN] = "old" })
+  eq(term.asked, 1)
   eq(term.prints[1]:find("is not a server address", 1, true) ~= nil, true)
 end)
 
