@@ -1,5 +1,9 @@
+min_maki_version = "0.7.0"
 providers = ["llama-swap"]
 
+# net reaches llama-swap's OpenAI-compatible API and /v1/models endpoint.
+# net_hosts is scoped to loopback so third-party login cannot redirect API keys
+# to arbitrary hosts (set LLAMA_SWAP_BASE_URL or providers.toml for LAN/remote).
 [permissions]
 net = true
 net_hosts = ["127.0.0.1", "localhost", "::1"]

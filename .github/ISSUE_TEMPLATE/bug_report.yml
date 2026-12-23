@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a bug with model discovery, authentication, or provider registration
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: input
+    id: maki_version
+    attributes:
+      label: Maki version
+      description: Output of `maki --version`
+      placeholder: "e.g. maki 0.8.2"
+    validations:
+      required: true
+
+  - type: input
+    id: llama_swap_version
+    attributes:
+      label: llama-swap version
+      placeholder: "e.g. v120"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: setup_method
+    attributes:
+      label: How is the server address configured?
+      options:
+        - LLAMA_SWAP_BASE_URL (.env or shell)
+        - providers.toml
+        - Zero-env default (allowed_private_hosts)
+        - maki auth login llama-swap
+        - Custom setup({ base_url = ... })
+    validations:
+      required: true
+
+  - type: textarea
+    id: models_json
+    attributes:
+      label: Sanitized `/v1/models` response (if model discovery issue)
+      description: Output of `curl -s "$LLAMA_SWAP_BASE_URL/models"` (remove any private hostnames or model IDs if needed).
+      render: json
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant error messages or logs
+      render: text
+    validations:
+      required: false

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.lua }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        lua: [lua5.1, lua5.4, luajit]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ${{ matrix.lua }}
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.lua }}
+
+      - name: Run unit tests
+        run: ${{ matrix.lua }} -e 'package.path = "lua/?.lua;" .. package.path' tests/spec.lua
+
+      - name: Smoke-test plugin entrypoint
+        run: |
+          ${{ matrix.lua }} -e '
+            package.path = "lua/?.lua;" .. package.path
+            local registered
+            _G.maki = {
+              provider = {
+                register = function(spec) registered = spec end,
+              },
+            }
+            dofile("plugin/llama_swap.lua")
+            assert(type(registered) == "table", "plugin did not register provider")
+            assert(registered.slug == "llama-swap", "unexpected provider slug")
+          '
+
+  manifest:
+    name: Validate plugin.toml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check plugin.toml schema
+        run: |
+          python3 - <<'EOF'
+          import re
+          import tomllib
+
+          with open("plugin.toml", "rb") as f:
+              data = tomllib.load(f)
+
+          ver = data.get("min_maki_version")
+          assert isinstance(ver, str) and re.fullmatch(r"\d+\.\d+\.\d+", ver), f"bad min_maki_version: {ver!r}"
+
+          providers = data.get("providers")
+          assert isinstance(providers, list) and "llama-swap" in providers, f"bad providers: {providers!r}"
+
+          perms = data.get("permissions")
+          assert isinstance(perms, dict) and perms.get("net") is True, f"bad permissions.net: {perms!r}"
+
+          hosts = perms.get("net_hosts")
+          assert isinstance(hosts, list) and len(hosts) > 0, f"bad permissions.net_hosts: {hosts!r}"
+          print("plugin.toml OK:", data)
+          EOF

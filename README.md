@@ -4,12 +4,28 @@ A [Maki](https://maki.sh) provider plugin for [llama-swap](https://github.com/mo
 
 It queries llama-swap's `/v1/models` endpoint automatically so Maki picks up each chat model's context window, vision support, and supported reasoning effort levels—with no artificial output token cap. `/thinking` works out of the box without maintaining per-model `providers.toml` entries.
 
+## Requirements
+
+- [Maki](https://maki.sh) `>= 0.7.0`
+- A running [llama-swap](https://github.com/mostlygeek/llama-swap) instance
+
 ## Installation
 
 Add the plugin to `~/.config/maki/init.lua`:
 
 ```lua
 maki.pack.add({ "https://github.com/geoffsym/maki-llama-swap" })
+```
+
+To pin a specific release tag, pass a spec table with `version`:
+
+```lua
+maki.pack.add({
+  {
+    src = "https://github.com/geoffsym/maki-llama-swap",
+    version = "v0.1.0",
+  },
+})
 ```
 
 Maki will prompt you to approve the install and permissions on next startup.
@@ -108,6 +124,13 @@ The plugin registers an OpenAI-compatible provider with `max_output_tokens = fal
 - Toggleable reasoning models (`mandatory ~= true`) set `send_off = true` so `/thinking off` sends `reasoning_effort = "none"`, while mandatory reasoning models (`mandatory == true`) omit `reasoning_effort` when off.
 - Virtual `llama-swap` entries (`selector` and `profile` pins) leave `supports_vision` and `supports_thinking` unset rather than forcing `false`.
 - Non-reasoning concrete models set `supports_thinking = false` and do not receive thinking parameters.
+
+## Troubleshooting
+
+- **Loopback / private host blocked:** Either set `LLAMA_SWAP_BASE_URL` (recommended, no global allowlist needed) or add your host and port to `net.allowed_private_hosts` in `~/.config/maki/init.lua`.
+- **404 on model discovery:** Make sure `LLAMA_SWAP_BASE_URL` (or `providers.toml`'s `base_url`) ends with `/v1` (e.g., `http://127.0.0.1:8080/v1`). Verify with `curl -s "$LLAMA_SWAP_BASE_URL/models"`.
+- **Saved credentials or updated models not showing up:** Start a new Maki session after `maki auth login llama-swap`, or run `/reload` after changing `init.lua`.
+- **Remote address still overridden by loopback:** If you previously saved a loopback address via `maki auth login llama-swap`, run it again and type `-` at the address prompt to clear the saved override.
 
 ## Tests
 
